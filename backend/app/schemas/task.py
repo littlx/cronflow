@@ -42,7 +42,7 @@ class CurlHandlerConfig(BaseModel):
     headers: dict[str, str] = {}
     params: dict[str, Any] | None = None     # query string (GET 友好), 与 URL 自带 query 合并
     data: dict[str, Any] | str | None = None
-    handler_type: str = "PURE_JSON"          # PURE_JSON | NESTED_DATA | RAW_RESPONSE
+    handler_type: str = "PURE_JSON"          # PURE_JSON | NESTED_DATA | NESTED_DATA_LIST | RAW_RESPONSE
     target_collection: str
     timeout: int | None = None               # 秒, None 走默认值
     socks5_proxy: str | None = None          # socks5 代理地址

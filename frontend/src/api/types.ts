@@ -36,7 +36,7 @@ export interface CurlHandlerConfig {
   headers: Record<string, string>
   params?: Record<string, any> | null
   data: Record<string, any> | string | null
-  handler_type: 'PURE_JSON' | 'NESTED_DATA' | 'RAW_RESPONSE'
+  handler_type: 'PURE_JSON' | 'NESTED_DATA' | 'NESTED_DATA_LIST' | 'RAW_RESPONSE'
   target_collection: string
   timeout?: number | null
   socks5_proxy?: string | null

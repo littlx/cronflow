@@ -62,7 +62,7 @@ interface CurlForm {
   headers: string                 // JSON 文本
   params: string                  // JSON 文本 (query string 键值)
   data: string                    // JSON 文本
-  handler_type: 'PURE_JSON' | 'NESTED_DATA' | 'RAW_RESPONSE'
+  handler_type: 'PURE_JSON' | 'NESTED_DATA' | 'NESTED_DATA_LIST' | 'RAW_RESPONSE'
   target_collection: string
   timeout: number | null
   socks5_proxy: string
@@ -391,6 +391,7 @@ onMounted(() => tasks.load())
               <el-select v-model="curlForm.handler_type" style="width:100%">
                 <el-option label="纯JSON" value="PURE_JSON" />
                 <el-option label="嵌套data" value="NESTED_DATA" />
+                <el-option label="嵌套data.data.list" value="NESTED_DATA_LIST" />
                 <el-option label="原始响应" value="RAW_RESPONSE" />
               </el-select>
             </el-form-item>

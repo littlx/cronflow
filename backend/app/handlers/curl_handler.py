@@ -2,7 +2,8 @@
 
 handler_config:
   url, method (GET|POST|...), headers (dict), params (dict|None),
-  data (dict|str|None), handler_type (PURE_JSON|NESTED_DATA|RAW_RESPONSE),
+  data (dict|str|None),
+  handler_type (PURE_JSON|NESTED_DATA|NESTED_DATA_LIST|RAW_RESPONSE),
   target_collection, timeout?
 
 params 语义:
@@ -59,6 +60,17 @@ def _process_response(handler_type: str, status_code: int, body):
                     if isinstance(val, (list, dict)):
                         return val
                     if val is None:
+                        return []
+        # {data: {data: {list: [...]}}} 双层包装, 取内层 list (路径不存在时回退整体 body)
+        if handler_type == "NESTED_DATA_LIST" and isinstance(body, dict):
+            val = body.get("data")
+            if isinstance(val, dict):
+                inner = val.get("data")
+                if isinstance(inner, dict):
+                    lst = inner.get("list")
+                    if isinstance(lst, (list, dict)):
+                        return lst
+                    if lst is None:
                         return []
         return body
     # 标量 (bool/int/str/None): 包一层保留类型, 不丢信息
