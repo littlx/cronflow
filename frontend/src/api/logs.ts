@@ -17,3 +17,26 @@ export function listLogs(params: LogsQuery = {}) {
 export function clearLogs() {
   return client.post('/logs/clear').then((r) => r.data)
 }
+
+export interface LogFileInfo {
+  name: string
+  size: number
+  updated_at: string
+}
+
+export interface LogFileContent {
+  filename: string
+  lines: number
+  total_lines: number
+  content: string
+}
+
+export function listLogFiles() {
+  return client.get<{ items: LogFileInfo[] }>('/logs/files').then((r) => r.data.items)
+}
+
+export function readLogFile(filename: string, lines = 200) {
+  return client.get<LogFileContent>(`/logs/files/${encodeURIComponent(filename)}`, {
+    params: { lines },
+  }).then((r) => r.data)
+}

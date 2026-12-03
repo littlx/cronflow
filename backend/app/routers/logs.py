@@ -7,7 +7,9 @@ GET /api/logs 支持:
 """
 from __future__ import annotations
 
+from collections import deque
 from datetime import datetime, timezone
+from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import delete, desc, func, select
@@ -94,3 +96,60 @@ async def clear_logs(
     except Exception:
         pass
     return {"ok": True}
+
+
+def _get_log_dir() -> Path:
+    from tasks.config import LOG_PATH
+    return LOG_PATH.resolve()
+
+
+@router.get("/files")
+async def list_log_files(
+    user: CurrentUser = Depends(get_current_user),
+):
+    """列出任务日志目录下的 .log 文件。"""
+    log_dir = _get_log_dir()
+    if not log_dir.is_dir():
+        return {"items": []}
+
+    items = []
+    for p in log_dir.iterdir():
+        if p.is_file() and p.suffix == ".log":
+            st = p.stat()
+            items.append({
+                "name": p.name,
+                "size": st.st_size,
+                "updated_at": datetime.fromtimestamp(st.st_mtime, tz=timezone.utc).isoformat(),
+            })
+    items.sort(key=lambda x: x["updated_at"], reverse=True)
+    return {"items": items}
+
+
+@router.get("/files/{filename}")
+async def read_log_file(
+    filename: str,
+    lines: int = Query(200, ge=1, le=2000),
+    user: CurrentUser = Depends(get_current_user),
+):
+    """读取指定 .log 文件的末尾 N 行。"""
+    if Path(filename).name != filename or not filename.endswith(".log"):
+        raise HTTPException(status_code=400, detail="非法日志文件名")
+
+    log_dir = _get_log_dir()
+    target = (log_dir / filename).resolve()
+    if target.parent != log_dir or not target.is_file():
+        raise HTTPException(status_code=404, detail="日志文件不存在")
+
+    total_lines = 0
+    tail: deque[str] = deque(maxlen=lines)
+    with target.open("r", encoding="utf-8", errors="replace") as f:
+        for line in f:
+            total_lines += 1
+            tail.append(line)
+
+    return {
+        "filename": filename,
+        "lines": lines,
+        "total_lines": total_lines,
+        "content": "".join(tail),
+    }

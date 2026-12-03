@@ -7,14 +7,17 @@
 -->
 <script setup lang="ts">
 import { onMounted, ref, watch } from 'vue'
-import { listLogs } from '@/api/logs'
+import { ElMessage } from 'element-plus'
+import { listLogFiles, listLogs, readLogFile, type LogFileContent, type LogFileInfo } from '@/api/logs'
 import { useTable } from '@/composables/useTable'
 import { useSocketListener } from '@/composables/useSocket'
 import StatusTag from '@/components/StatusTag.vue'
 import LogTerminal from '@/components/LogTerminal.vue'
+import { copyToClipboard } from '@/utils/clipboard'
 import { formatDateTime, formatDuration } from '@/utils/format'
 import type { TaskLog } from '@/api/types'
 
+const activeTab = ref<'executions' | 'files'>('executions')
 const filterRef = ref('')
 const filterStatus = ref('')
 
@@ -49,12 +52,63 @@ useSocketListener('new_log', () => {
 })
 
 onMounted(() => table.load())
+
+// 文件日志
+const logFiles = ref<LogFileInfo[]>([])
+const selectedFile = ref('')
+const tailLines = ref(200)
+const fileLoading = ref(false)
+const fileContent = ref<LogFileContent | null>(null)
+
+async function loadLogFiles() {
+  try {
+    logFiles.value = await listLogFiles()
+    if (!selectedFile.value && logFiles.value.length > 0) {
+      selectedFile.value = logFiles.value[0].name
+    }
+    if (selectedFile.value) {
+      await loadFileContent()
+    }
+  } catch {
+    ElMessage.error('获取日志文件列表失败')
+  }
+}
+
+async function loadFileContent() {
+  if (!selectedFile.value) return
+  fileLoading.value = true
+  try {
+    fileContent.value = await readLogFile(selectedFile.value, tailLines.value)
+  } catch {
+    ElMessage.error('读取日志文件失败')
+  } finally {
+    fileLoading.value = false
+  }
+}
+
+async function copyFileContent() {
+  if (!fileContent.value?.content) return
+  try {
+    await copyToClipboard(fileContent.value.content)
+    ElMessage.success('日志已复制到剪贴板')
+  } catch {
+    ElMessage.error('复制失败')
+  }
+}
+
+watch(activeTab, (tab) => {
+  if (tab === 'files' && logFiles.value.length === 0) {
+    loadLogFiles()
+  }
+})
 </script>
 
 <template>
   <div class="page-container">
     <h2 class="page-title">执行日志</h2>
-    <div class="panel">
+    <el-tabs v-model="activeTab">
+      <el-tab-pane label="执行记录" name="executions">
+        <div class="panel">
       <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px">
         <el-input
           v-model="filterRef"
@@ -112,7 +166,33 @@ onMounted(() => table.load())
           @size-change="table.onPageSizeChange"
         />
       </div>
-    </div>
+        </div>
+      </el-tab-pane>
+
+      <el-tab-pane label="文件日志" name="files">
+        <div class="panel">
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:12px">
+            <el-select v-model="selectedFile" placeholder="选择日志文件" style="width:240px" @change="loadFileContent">
+              <el-option v-for="f in logFiles" :key="f.name" :label="f.name" :value="f.name" />
+            </el-select>
+            <el-select v-model="tailLines" style="width:130px" @change="loadFileContent">
+              <el-option label="最近 100 行" :value="100" />
+              <el-option label="最近 200 行" :value="200" />
+              <el-option label="最近 500 行" :value="500" />
+              <el-option label="最近 1000 行" :value="1000" />
+            </el-select>
+            <el-button :loading="fileLoading" @click="loadFileContent">刷新</el-button>
+            <el-button :disabled="!fileContent?.content" @click="copyFileContent">复制</el-button>
+            <span v-if="fileContent" style="margin-left:auto;color:#888;font-size:12px">
+              共 {{ fileContent.total_lines }} 行（显示末尾 {{ Math.min(fileContent.lines, fileContent.total_lines) }} 行）
+            </span>
+          </div>
+
+          <el-empty v-if="!logFiles.length && !fileLoading" description="暂无日志文件" />
+          <pre v-else v-loading="fileLoading" class="file-log-viewer">{{ fileContent?.content || '日志文件为空' }}</pre>
+        </div>
+      </el-tab-pane>
+    </el-tabs>
 
     <el-dialog
       v-model="terminalVisible"
@@ -124,3 +204,22 @@ onMounted(() => table.load())
     </el-dialog>
   </div>
 </template>
+
+<style scoped>
+.file-log-viewer {
+  margin: 0;
+  padding: 14px 16px;
+  min-height: 360px;
+  max-height: 65vh;
+  overflow: auto;
+  background: #0a0a0a;
+  color: #e5e5e5;
+  border: 1px solid #222;
+  border-radius: 8px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12.5px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+</style>
