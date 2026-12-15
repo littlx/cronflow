@@ -9,20 +9,14 @@ from typing import Callable
 import requests as rq
 from app.registry import register_task
 from tasks.config import LOG_PATH
-from tasks.util import send_sms, load_env
+from tasks.util import send_sms, load_env, now_str
 from tasks.mongo import get_db_collection
+from tasks.const import SWB_B, DATE_FMT, WIN_LEADER_COLLECTION, SWB_ZHANGZHOU_DEPT_TREE
 
 
 
 load_env()
-SWB_B = "http://172.17.53.17:9401/swb-b/"
-DATE_FMT = "%Y-%m-%d %H:%M:%S"
 REQUEST_TIMEOUT = int(os.environ.get("OVERDUE_REQUEST_TIMEOUT", "15"))
-
-
-def now_str() -> str:
-    return datetime.now().strftime(DATE_FMT)
-
 
 def today_str() -> str:
     return datetime.now().strftime("%Y-%m-%d")
@@ -31,8 +25,6 @@ def today_str() -> str:
 SIGN = "业务一科机器人"
 YK_SMS_RECEIVER=os.environ.get("YK_SMS_RECEIVER", "")
 EK_SMS_RECEIVER=os.environ.get("EK_SMS_RECEIVER", "")
-WIN_LEADER_COLLECTION = "win_leader"
-SWB_ZHANGZHOU_DEPT_TREE = "swb_zhangzhou_dept_tree"
 
 
 
@@ -355,5 +347,51 @@ def service_guide():
         __send_check_failure(item)
         raise
 
+def __split_records(records: list[dict], dept_unid_key: str = "DEPTUNID", dept_name_key: str = "DEPTNAME") -> tuple[list, list]:
+    """根据记录中的dept_unid将记录分成市直和县区两个list"""
+    # 部门属于哪个县区, 市直为空
+    dept_ids = [i[dept_unid_key] for i in records]
+    clc = get_db_collection(SWB_ZHANGZHOU_DEPT_TREE)
+    dept_county = clc.find({"deptUnid": {"$in": dept_ids}})
+    dept_county = {i["deptUnid"]: i.get("县", "") for i in dept_county}
+
+    is_sz = lambda i: dept_county.get(i[dept_unid_key], "") == ""
+    # 市直返回部门名称，县区返回县称
+    sz = [i[dept_name_key] for i in records if is_sz(i)]
+    xq = [dept_county[i[dept_unid_key]] for i in records if not is_sz(i)]
+    return sz, xq
+
+@register_task(name="省网办一件事指南问题剩0天", description="省网办一件事指南问题剩0天")
+def yjs_service_guide_problem():
+    item = "省网办一件事指南问题剩0天"
+    url = f"{SWB_B}smp/directory/jsp/onething/check/checkListData.jsp"
+    data = {
+      "page": "1",
+      "limit": "1000",
+      "questionType": "5",
+      "deptId": "2334D13905AB3B56ABB71293A48CCBB5",
+      "isFinish": "0",
+      "isOverdue": "",
+      "startTime": "",
+      "endTime": "",
+      "keyword": ""
+    }
+    try:
+        # 当天到期的
+        today = today_str()
+        is_today = lambda i: i["overdue_time"].startswith(today)
+        records = __fetch_and_filter(url, data, "post", is_today)
+        if not records:
+            msg = f"今日没有【{item}】"
+            logger.info(msg)
+            return msg
+        sz, xq = __split_records(records, "deptunid", "deptname")
+        return distribu_sms(sz, xq, item)
+    except Exception:
+        logger.exception(f"{item}检查失败")
+        __send_check_failure(item)
+        raise
+
 if __name__ == "__main__":
-    pass
+    yjs_service_guide_problem()
+    #pass

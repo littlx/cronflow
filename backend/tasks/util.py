@@ -1,9 +1,11 @@
 import os
+from datetime import datetime
 
 import requests as rq
 from dotenv import load_dotenv
 
 from tasks.config import ROOT
+from tasks.const import DATE_FMT
 
 def load_env():
     if os.environ.get("FLASK_ENV") == "development":
@@ -12,6 +14,9 @@ def load_env():
         load_dotenv(ROOT / ".env")
 
 SMS_TIMEOUT = int(os.environ.get("SMS_REQUEST_TIMEOUT", "15"))
+
+def now_str(fmt: str = DATE_FMT) -> str:
+    return datetime.now().strftime(fmt)
 
 
 # sms
