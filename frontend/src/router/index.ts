@@ -33,6 +33,12 @@ const routes = [
     meta: { title: '缓存数据' },
   },
   {
+    path: '/win-leaders',
+    name: 'win-leaders',
+    component: () => import('@/views/WinLeadersView.vue'),
+    meta: { title: '窗口负责人' },
+  },
+  {
     path: '/notifications',
     name: 'notifications',
     component: () => import('@/views/NotificationsView.vue'),

@@ -1,11 +1,24 @@
 """应用配置 — 通过环境变量注入，pydantic-settings 校验。"""
 from __future__ import annotations
 
+import os
+from pathlib import Path
+
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+# 始终读取 backend/.env，避免从其他工作目录运行脚本时误读/无权读取 cwd 下的 .env
+_BACKEND_ENV = Path(__file__).resolve().parents[2] / ".env"
+
+
+def _readable_env_file() -> str | None:
+    try:
+        return str(_BACKEND_ENV) if _BACKEND_ENV.is_file() and os.access(_BACKEND_ENV, os.R_OK) else None
+    except OSError:
+        return None
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+    model_config = SettingsConfigDict(env_file=_readable_env_file(), extra="ignore")
 
     # 服务
     app_name: str = "CronFlow"

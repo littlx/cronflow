@@ -1,132 +1,116 @@
-import logging
-from logging.handlers import RotatingFileHandler
+"""漳州市部门树抓取与缓存任务。"""
+from __future__ import annotations
+
 from enum import Enum
 
 import json5
 import requests as rq
 
 from app.registry import register_task
-from tasks.config import LOG_PATH
-from tasks.const import SWB_B, SWB_ZHANGZHOU_DEPT_TREE, DATE_FMT
-from tasks.mongo import initialize_collection
+from tasks.config import REQUEST_TIMEOUT
+from tasks.const import DEPT_ROOT_ID, SWB_B
+from tasks.storage import replace_dept_tree
+from tasks.task_logging import get_task_logger
+
+logger = get_task_logger(__name__)
 
 
-logger = logging.getLogger(__name__)
-logger.setLevel(logging.INFO)
-if not any(isinstance(h, RotatingFileHandler) for h in logger.handlers):
-    try:
-        _file_handler = RotatingFileHandler(
-            LOG_PATH / "dept.log",
-            mode="a",
-            maxBytes=5 * 1024 * 1024,
-            backupCount=5,
-            encoding="utf-8",
-        )
-        _file_handler.setLevel(logging.INFO)
-        _file_handler.setFormatter(logging.Formatter("%(asctime)s - %(message)s", datefmt=DATE_FMT))
-        logger.addHandler(_file_handler)
-    except OSError as exc:
-        logger.warning("无法初始化 dept.log 文件日志: %s", exc)
+class ZoneLevel(str, Enum):
+    """行政区划层级（用于组装部门层级字典的键）。"""
 
-class ZONE_LEVEL(str, Enum):
     CITY = "市"
     COUNTY = "县"
     TOWN = "镇"
     VILLAGE = "村"
 
 
+_LEVELS = (ZoneLevel.CITY, ZoneLevel.COUNTY, ZoneLevel.TOWN, ZoneLevel.VILLAGE)
 
-def get_dept_tree_l1(_id: str = "2334D13905AB3B56ABB71293A48CCBB5") -> list:
-    """获取部门列表，只获取一层
 
-    Args:
-        id (str, optional): _description_. Defaults to "2334D13905AB3B56ABB71293A48CCBB5".
+def _default_hierarchy() -> dict[ZoneLevel, str]:
+    return {
+        ZoneLevel.CITY: "漳州市",
+        ZoneLevel.COUNTY: "",
+        ZoneLevel.TOWN: "",
+        ZoneLevel.VILLAGE: "",
+    }
 
-    Returns:
-        list: _description_
-    """
-    url = f"{SWB_B}smp/app/new/view/menu/layuitree.action?class=com.linewell.tree.impl.DeptTreeByDept&myTreeType=1&dept_unid=88001"
-    resp = rq.post(url=url, data={"id": _id})
+
+def get_dept_tree_l1(_id: str = DEPT_ROOT_ID) -> list[dict]:
+    """获取指定部门节点的下一层部门列表。"""
+    url = (
+        f"{SWB_B}smp/app/new/view/menu/layuitree.action"
+        "?class=com.linewell.tree.impl.DeptTreeByDept&myTreeType=1&dept_unid=88001"
+    )
+    resp = rq.post(url, data={"id": _id}, timeout=REQUEST_TIMEOUT)
+    resp.raise_for_status()
     return json5.loads(resp.text)
 
 
-def get_dept_in_city_and_county(_id: str = "2334D13905AB3B56ABB71293A48CCBB5") -> list:
-    """只提取市直和县直的单位"""
+def get_dept_in_city_and_county(_id: str = DEPT_ROOT_ID) -> list[dict]:
+    """只提取市直和县直的单位。"""
     l1 = get_dept_tree_l1(_id)
     ret = []
     for item in l1:
-        logger.info(f"正在获取{item['name']}本级直属单位")
+        dept_id, dept_name = item["id"], item["name"]
+        logger.info("正在获取%s本级直属单位", dept_name)
         # 县级, 市直与县级同级，县直为县级的子级
-        __id, __name = item["id"], item["name"]
-        l2 = get_dept_tree_l1(__id)
-        if __name != "漳州市直":
-            __id = l2[0]["id"]
-            __name = l2[0]["name"]
-            l2 = get_dept_tree_l1(__id)
-        l2 = [{**i, "parent_name": __name, "parent_id": __id} for i in l2]
-        ret += l2
+        children = get_dept_tree_l1(dept_id)
+        if dept_name != "漳州市直":
+            first = children[0]
+            dept_id, dept_name = first["id"], first["name"]
+            children = get_dept_tree_l1(dept_id)
+        ret += [{**i, "parent_name": dept_name, "parent_id": dept_id} for i in children]
     return ret
 
 
 def get_dept_tree(
-    id: str = "2334D13905AB3B56ABB71293A48CCBB5",
+    id: str = DEPT_ROOT_ID,
     level: int = 1,
-    hierachy: dict | None= None,
+    hierarchy: dict[ZoneLevel, str] | None = None,
     parent: dict | None = None,
-) -> list:
-    if parent is None: parent = {}
-    if hierachy is None:
-        hierachy={
-            ZONE_LEVEL.CITY: "漳州市",
-            ZONE_LEVEL.COUNTY: "",
-            ZONE_LEVEL.TOWN: "",
-            ZONE_LEVEL.VILLAGE: "",
-        }
-    zone_level = {
-        0: ZONE_LEVEL.CITY,
-        1: ZONE_LEVEL.COUNTY,
-        2: ZONE_LEVEL.TOWN,
-        3: ZONE_LEVEL.VILLAGE,
-    }
+) -> list[dict]:
+    """递归展开部门树，返回 {市/县/镇/村, 部门名称, deptUnid} 扁平列表。"""
+    parent = parent or {}
+    hierarchy = dict(hierarchy) if hierarchy is not None else _default_hierarchy()
+
     data = get_dept_tree_l1(id)
     ret = []
     for item in data:
-        for i in range(level, 4):
-            hierachy[zone_level[i]] = ""
+        for i in range(level, len(_LEVELS)):
+            hierarchy[_LEVELS[i]] = ""
         unid, name = item["id"], item["name"]
-        logger.info(f"正在获取{name}")
+        logger.info("正在获取%s", name)
         in_zhi = parent.get("name", "").endswith("直")
         # 市直、县直的部门不再展开
         if item.get("spread", False) and not in_zhi:
-            if not name.endswith("直"):  # 市直 县直  区直
-                hierachy[zone_level[level]] = name
+            if not name.endswith("直"):  # 市直 县直 区直
+                hierarchy[_LEVELS[level]] = name
             ret += get_dept_tree(
                 item["id"],
                 level=level + 1,
-                hierachy=hierachy,
+                hierarchy=hierarchy,
                 parent=item,
             )
         else:
-            ret.append({**hierachy, "部门名称": name, "deptUnid": unid})
+            ret.append({**hierarchy, "部门名称": name, "deptUnid": unid})
     return ret
 
 
-
 @register_task(name="缓存全市部门表", description="缓存全市部门表")
-def cache_zhangzhou_dept_tree():
-    hierachy = {
-        ZONE_LEVEL.CITY: "漳州市",
-        ZONE_LEVEL.COUNTY: "",
-        ZONE_LEVEL.TOWN: "",
-        ZONE_LEVEL.VILLAGE: "",
-    }
-    data = get_dept_tree(
-        id="2334D13905AB3B56ABB71293A48CCBB5",
-        level=1,
-        hierachy=hierachy,
-    )
-    with initialize_collection(SWB_ZHANGZHOU_DEPT_TREE) as clc:
-        clc.insert_many(data)
-
-if __name__ == "__main__":
-    pass
+def cache_zhangzhou_dept_tree() -> dict:
+    """抓取全市部门树并重建 SQLite dept_tree 缓存表。"""
+    data = get_dept_tree(id=DEPT_ROOT_ID, level=1, hierarchy=_default_hierarchy())
+    records = [
+        {
+            "dept_unid": r["deptUnid"],
+            "city": r.get(ZoneLevel.CITY, ""),
+            "county": r.get(ZoneLevel.COUNTY, ""),
+            "town": r.get(ZoneLevel.TOWN, ""),
+            "village": r.get(ZoneLevel.VILLAGE, ""),
+            "dept_name": r["部门名称"],
+        }
+        for r in data
+    ]
+    inserted = replace_dept_tree(records)
+    return {"inserted": inserted}

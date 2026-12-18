@@ -10,7 +10,7 @@
 - **单进程调度**: asyncio 循环 + croniter, DB 为真相源, 无 Celery / Redis / 外部 broker
 - **执行鲁棒**: 协程池 + 幂等表 + 指数退避重试 + 4xx 终态不重试 + 超时可配 + 崩溃 reconciliation
 - **实时推送**: socketio 进程内 manager, 自动重连, 组件卸载时自动清理监听
-- **可观测**: structlog 结构化日志 + Prometheus `/metrics`
+- **可观测**: structlog 结构化日志 + Prometheus `/metrics` + 任务滚动文件日志（前端可查看）
 - **可插拔通知**: Notifier 协议 + Webhook 实现, 新增短信/邮件/钉钉/企微只加一个文件
 - **同端口同域**: 前端 dist 由 FastAPI StaticFiles 托管, 无需 nginx, Vue Router HTML5 history 由 SPA fallback 兜底
 - **认证预留**: 路由统一 `Depends(get_current_user)`, 首版放行, 接 JWT 时仅改 security.py
@@ -139,23 +139,34 @@ cronflow-v2/
 │   └── rsync-exclude.list     # rsync 过滤规则列表 (排除前端源码等)
 ├── backend/
 │   ├── pyproject.toml
-│   ├── alembic/               # 迁移 (initial schema 含 7 张表)
+│   ├── alembic/               # 迁移 (Alembic 管理 11 张表)
 │   └── app/
 │       ├── main.py            # ASGI 入口: sio + FastAPI + StaticFiles + SPA fallback
 │       ├── core/              # config / db (aiosqlite+WAL) / eventbus /
 │       │                       logging / metrics / security
-│       ├── models/            # 7 张表 ORM
+│       ├── models/            # 11 张表 ORM
 │       ├── schemas/           # Pydantic DTO
 │       ├── routers/           # tasks/schedules/logs/cache/stats/
-│       │                       notifications/metrics/health
+│       │                       notifications/win-leaders/metrics/health
 │       ├── services/          # executor / scheduler / stats /
 │       │                       schedule_service / task_service /
-│       │                       notification_service / ref_resolver
+│       │                       notification_service / win_leader_service / ref_resolver
 │       ├── registry/          # @register_task + introspect (Pydantic
 │       │                       BaseModel JSON Schema 支持) + discover
 │       ├── handlers/          # base + python_handler + curl_handler
 │       └── notifiers/         # base + webhook_notifier
 ├── backend/tasks/             # 用户业务 python 任务
+│   ├── config.py              # 路径 / 环境变量 / 超时配置 (自动加载 backend/.env)
+│   ├── const.py               # 共享常量与通用标识
+│   ├── util.py                # now_str / today_str / send_sms
+│   ├── task_logging.py        # get_task_logger 滚动文件日志 (避免遮蔽标准库 logging)
+│   ├── storage.py             # 任务数据 SQLite 访问 (dept_tree / win_leaders)
+│   ├── dept.py                # 部门树抓取缓存
+│   ├── overdue.py             # 每日超期检查 + 短信提醒
+│   ├── data_tasks.py          # 示例任务
+│   └── system_tasks.py        # 系统维护任务
+├── backend/scripts/
+│   └── migrate_mongo_to_sqlite.py  # 一次性旧 MongoDB 数据迁移脚本
 └── frontend/
     ├── package.json
     ├── vite.config.ts
@@ -164,7 +175,7 @@ cronflow-v2/
         ├── stores/            # Pinia (stats/tasks/schedules)
         ├── composables/       # useSocket / usePagination / useTable
         ├── components/        # 6 个公共组件
-        └── views/             # 7 个 View
+        └── views/             # 8 个 View
 ```
 
 部署到服务器后:
@@ -189,6 +200,8 @@ cronflow-v2/
 | `idempotency_keys` | 幂等去重表 (INSERT ON CONFLICT, 跨方言) |
 | `notification_configs` | 通知渠道配置 (channel + config + events) |
 | `notification_logs` | 通知发送记录 |
+| `dept_tree` | 漳州市部门树缓存 (由 `缓存全市部门表` 任务全量重建) |
+| `win_leaders` | 窗口负责人电话 (前端「窗口负责人」页面维护) |
 
 ## 开发任务
 
@@ -208,6 +221,49 @@ def my_task(path: str, count: int = 10) -> dict:
 ```
 
 支持 `async def`, executor 自动识别。同步函数会用 `asyncio.to_thread` 包装防止阻塞 event loop。
+
+### 任务层约定
+
+- **任务 ID 稳定**: task_id 规则为 `tasks.<模块名>.<函数名>`, 已配置调度的任务不要改模块名或函数名。
+- **日志**: 业务任务需要落盘日志时统一用 `tasks.task_logging.get_task_logger(__name__)`, 会按模块名写入滚动日志 (5MB × 5 份) 到 `LOG_PATH`, 可在前端「执行日志 → 文件日志」查看; 不要把 `RotatingFileHandler` 初始化逻辑复制到各任务模块 (模块名也不要用 `logging.py`, 否则直接运行 `python tasks/xxx.py` 时会遮蔽标准库)。
+- **公共能力**: 时间与短信用 `tasks.util` (`now_str` / `today_str` / `send_sms`); 常量放 `tasks.const`; 环境变量、超时与日志路径统一走 `tasks.config`; 任务业务数据统一走 `tasks.storage` (复用主库 `cronflow.db`, 不再依赖 MongoDB)。
+- **窗口负责人**: `win_leaders` 表由前端「窗口负责人」页面维护, 超期任务按部门名称查询; 手机号可留空, 为空时会通知业务一科人工处理。
+- **外部请求**: 统一传 `timeout=...` (默认从 `tasks.config.REQUEST_TIMEOUT` 读取), 并调用 `raise_for_status()`。
+- **overdue 类任务**: 复用 `_check_guard` (异常时发送检测失败短信)、`_fetch_and_filter` (当天到期筛选)、`_split_sz_xq` / `_split_by_dept_tree` (市直/县区拆分) 与 `distribu_sms` (短信分发), 新增同类任务只写参数与拆分字段。
+
+### 任务层环境变量
+
+本地开发写在 `backend/.env` (由 `tasks/config.py` 自动加载), 生产写在 `/etc/cronflow/cronflow.env` (systemd 注入的环境变量优先):
+
+| 变量 | 默认 | 说明 |
+|---|---|---|
+| `TASK_LOG_DIR` | `backend/log` (部署回退 `/var/lib/cronflow/log`) | 任务文件日志目录 |
+| `OVERDUE_REQUEST_TIMEOUT` | 15 | 业务接口请求超时(秒) |
+| `SMS_REQUEST_TIMEOUT` | 15 | 短信网关请求超时(秒) |
+| `YK_SMS_RECEIVER` | 空 | 业务一科短信接收手机号 (汇总/失败/窗口电话缺失提醒) |
+| `EK_SMS_RECEIVER` | 空 | 业务二科短信接收手机号 (县区汇总/失败提醒) |
+
+### 从旧版 MongoDB 迁移数据
+
+业务数据已改为 SQLite (`dept_tree` / `win_leaders`)。从旧版升级时执行一次迁移脚本 (可重复执行):
+
+```bash
+# 1. 建表 (部署时 install.sh 也会自动执行)
+cd backend && alembic upgrade head
+
+# 2. 从 Mongo 导入 (旧环境保留 pymongo 可直接运行; 新环境需装迁移 extra)
+cd backend && .venv/bin/python scripts/migrate_mongo_to_sqlite.py
+# 若新环境缺少 pymongo: pip install -e ".[migrate]" 或 uv sync --extra migrate
+```
+
+迁移脚本读取 `MONGO_HOST` / `MONGO_PORT` / `MONGO_INITDB_DATABASE` / `MONGO_INITDB_ROOT_USERNAME` / `MONGO_INITDB_ROOT_PASSWORD` (来自 `backend/.env` 或 shell 环境变量)。迁移完成后运行环境不再需要 MongoDB。
+
+生产环境手工执行时需显式指定数据库地址 (systemd unit 中的 `DATABASE_URL` 不会自动进入 shell 环境):
+
+```bash
+sudo -u cronflow env DATABASE_URL=sqlite+aiosqlite:////var/lib/cronflow/cronflow.db \
+  /opt/cronflow/backend/.venv/bin/python /opt/cronflow/backend/scripts/migrate_mongo_to_sqlite.py
+```
 
 ## 新增通知渠道
 

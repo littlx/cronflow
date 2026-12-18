@@ -10,7 +10,7 @@ import { onMounted, ref } from 'vue'
 import { RouterLink, RouterView } from 'vue-router'
 import { useSocketConnected, useSocketListener } from '@/composables/useSocket'
 import { useStatsStore } from '@/stores/stats'
-import { Monitor, Cpu, Calendar, Document, Coin, Bell, DataLine, Fold, Expand } from '@element-plus/icons-vue'
+import { Monitor, Cpu, Calendar, Document, Coin, Phone, Bell, DataLine, Fold, Expand } from '@element-plus/icons-vue'
 
 const stats = useStatsStore()
 const connected = useSocketConnected()
@@ -49,6 +49,10 @@ onMounted(() => {
       <RouterLink class="nav-item" to="/cache">
         <el-icon><Coin /></el-icon>
         <span>缓存数据</span>
+      </RouterLink>
+      <RouterLink class="nav-item" to="/win-leaders">
+        <el-icon><Phone /></el-icon>
+        <span>窗口负责人</span>
       </RouterLink>
       <RouterLink class="nav-item" to="/notifications">
         <el-icon><Bell /></el-icon>

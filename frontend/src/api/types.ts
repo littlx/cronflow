@@ -170,6 +170,23 @@ export interface NotificationLog {
   created_at: string | null
 }
 
+// ---- 窗口负责人电话 ----
+
+export interface WinLeader {
+  id: number
+  dept: string
+  win_leader: string
+  telphone: string
+  created_at?: string | null
+  updated_at?: string | null
+}
+
+export interface WinLeaderCreate {
+  dept: string
+  win_leader: string
+  telphone: string
+}
+
 // ---- 监控中心看板配置 ----
 
 export interface AlertRule {

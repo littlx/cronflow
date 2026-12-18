@@ -47,6 +47,7 @@ from app.routers import (
     schedules,
     stats,
     tasks,
+    win_leaders,
 )
 from app.services.scheduler import scheduler_loop
 
@@ -149,6 +150,7 @@ def create_fastapi() -> FastAPI:
     fastapi_app.include_router(cache_views.router)
     fastapi_app.include_router(dashboard.router)
     fastapi_app.include_router(notifications.router)
+    fastapi_app.include_router(win_leaders.router)
     fastapi_app.include_router(metrics.router)
 
     # SPA: 前端打包后的 dist 目录, 通过环境变量 STATIC_DIR 配置
