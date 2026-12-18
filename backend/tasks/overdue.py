@@ -194,21 +194,25 @@ def directory_bind():
 def preaudit():
     """20260227 省网办启动新模块--省统一收件系统（原一窗受理平台）"""
     item = "省网办预审剩0天"
-    url = "http://10.100.21.214:8300/api/hoox/owp/declare/single/v1/online/web-audit-list"
-    params = {
-        "expandParam": '{"uam_token":"SWB@@@@2b9d313b-a6e4-41fe-beb9-97ae7cda4bb9","menuId":"2004010208776552450"}',
-        "currentPageNum": "1",
-        "countPerPage": "1000",
-        "handleState": "3",
-        "condition": '{"belongAreaCode":"3506"}',
-    }
     headers = {
-        "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:147.0) Gecko/20100101 Firefox/147.0",
+        'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:147.0) Gecko/20100101 Firefox/147.0',
+        "Host": "10.100.21.214:8300",
         "Referer": "http://10.100.21.214:8300/",
-        "crsf_token": "",
-        "Content-Language": "zh-CN",
-        "sw8": "1-NDEzMjg4YWItMDVmYy00OTllLTg2MWUtNWY5ZGI2Yzc3YjJh-OTc5N2Y5MDItMGVlNy00OGE0LWE0ODEtYjZhYzgxNWJmMzZj-0-YnJvd3Nlcjo65LiA56qX5YmN56uv-5LiA56qX5YmN56uvdjIuMi4w-L3NpbmdsZS1zZXJ2aWNlLWhhbmRsZS9hbnRlY2VkZW50LXRyaWFs-MTAuMTAwLjIxLjIxNDo4MzAw"
+        "Origin": "http://10.100.21.214:8300",
+        'Content-Language': 'zh-CN',
     }
+
+    params = {
+        'expandParam': '{"uam_token":"SWB@@@@4e7187a9-16d1-43b5-8bb2-adcd934ac050","menuId":"1846098725212348418"}',
+        'currentPageNum': '1',
+        'countPerPage': '1000',
+        'handleState': '3',
+        "condition": '{"belongAreaCode":"3506"}'
+        #'condition': '{"areaCode":"350600000000"}' # 只有市直
+    }
+
+    #url = "http://10.100.21.214:8300/api/hoox/owp/declare/single/v1/online/web-audit-list"
+    url = 'http://172.17.53.17:9401/swb-preaduit/api/hoox/owp/declare/single/v1/online/web-audit-list'
     try:
         resp = rq.get(url, params=params, headers=headers, timeout=REQUEST_TIMEOUT)
         resp.raise_for_status()
@@ -393,5 +397,6 @@ def yjs_service_guide_problem():
         raise
 
 if __name__ == "__main__":
-    yjs_service_guide_problem()
+    preaudit()
+    #yjs_service_guide_problem()
     #pass
